@@ -200,6 +200,23 @@ func (h *Inbound) UpdateUsers(users []option.SnellUser) error {
 	return nil
 }
 
+// CloseUserTransports disconnects a user without changing the authorization
+// table. A still-authorized user may reconnect. Entitlement revocation must
+// use UpdateUsers to remove the credential first.
+func (h *Inbound) CloseUserTransports(name string) int {
+	h.mu.Lock()
+	var victims []*transport
+	for s := range h.sessions {
+		if name != "" && s.identity.name == name {
+			s.revoked = true
+			victims = append(victims, s)
+		}
+	}
+	h.mu.Unlock()
+	for _, s := range victims { s.finish(errRevoked) }
+	return len(victims)
+}
+
 func (h *Inbound) NewConnectionEx(ctx context.Context, conn net.Conn, metadata adapter.InboundContext, onClose N.CloseHandlerFunc) {
 	h.mu.Lock()
 	if h.closed || len(h.users) == 0 {
