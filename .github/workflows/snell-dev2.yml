@@ -41,3 +41,20 @@ jobs:
       - name: Verify tracked dependency files were not changed
         if: always()
         run: git diff --exit-code -- go.mod go.sum
+  native-inbound-preview:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.11'
+      - name: Syntax checks
+        run: |
+          bash -n scripts/snell-dev2-runtime-probe.sh
+          bash -n scripts/snell-dev2-prepare-runtime.sh
+          python3 -m py_compile compat/patch-sing-snell.py
+      - name: Native inbound and user revocation tests
+        run: bash scripts/snell-dev2-runtime-probe.sh
+      - name: Verify tracked dependency files
+        if: always()
+        run: git diff --exit-code -- go.mod go.sum

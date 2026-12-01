@@ -1,0 +1,7 @@
+# M2.3 managed inbound preview
+
+This code is gated by xboard_snell_preview and a disposable pinned dependency overlay. Default builds do not register Snell, and committed go.mod/go.sum remain unchanged. The prepare script rejects a Git checkout. Do not use these scripts as an installer.
+
+The exact sing-snell v5/v6 user maps are changed to immutable atomic snapshots, including deny-all empty updates. The service is not rebuilt during updates, preserving its original v5 replay cache. The inbound validates complete snapshots, associates authenticated credentials with a physical transport, rejects unknown/changed identities and cross-user reuse, and closes removed/rotated users' underlying TCP transports. TCP/UDP router metadata includes the authenticated Name, intended to be the Xboard UUID used by ConnTracker. Authorization snapshots must come from the panel; there is no entitlement polling, lease expiry or billing in this module.
+
+Limitations: experimental shared PSK + UserKey, not standard independent PSK; client-side PSK possession is shared and security/replay review remains required. The upstream library permits shared-PSK ping, not data forwarding. v5 obfs and ShadowTLS integration are not implemented. Closing a physical transport does not by itself prove that all downstream asynchronous routing/accounting is quiescent. UDP and concurrent real handshake/reuse tests are required; no production release. Test router does not establish outbound proxy connections.

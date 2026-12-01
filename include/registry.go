@@ -64,6 +64,7 @@ func InboundRegistry() *inbound.Registry {
 	vless.RegisterInbound(registry)
 	anytls.RegisterInbound(registry)
 	mieru.RegisterInbound(registry)
+	registerSnellPreview(registry)
 
 	registerQUICInbounds(registry)
 	registerStubForRemovedInbounds(registry)

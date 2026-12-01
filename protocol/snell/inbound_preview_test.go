@@ -1,0 +1,129 @@
+//go:build xboard_snell_preview
+
+package snell
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/sagernet/sing-box/adapter"
+	"github.com/sagernet/sing-box/adapter/inbound"
+	"github.com/sagernet/sing-box/log"
+	"github.com/sagernet/sing-box/option"
+	snellproto "github.com/sagernet/sing-snell"
+	"github.com/sagernet/sing-snell/snellv4"
+	"github.com/sagernet/sing-snell/snellv6"
+	M "github.com/sagernet/sing/common/metadata"
+	N "github.com/sagernet/sing/common/network"
+)
+
+type echoRouter struct {
+	adapter.Router
+	seen chan adapter.InboundContext
+}
+
+func (r *echoRouter) RouteConnectionEx(ctx context.Context, conn net.Conn, m adapter.InboundContext, done N.CloseHandlerFunc) {
+	r.seen <- m
+	go func() {
+		_, err := io.Copy(conn, conn)
+		if done != nil { done(err) }
+		_ = conn.Close()
+	}()
+}
+func (r *echoRouter) RoutePacketConnectionEx(_ context.Context, conn N.PacketConn, m adapter.InboundContext, done N.CloseHandlerFunc) {
+	_ = conn.Close()
+	if done != nil { done(errors.New("UDP not tested by this fixture")) }
+}
+
+func TestNativeRegistryAndRevocation(t *testing.T) {
+	for _, version := range []int{5,6} {
+		t.Run(map[int]string{5:"v5",6:"v6"}[version], func(t *testing.T) {
+			a := option.SnellUser{Name:"uuid-a", UserKey:strings.Repeat("a",64)}
+			b := option.SnellUser{Name:"uuid-b", UserKey:strings.Repeat("b",64)}
+			c := option.SnellUser{Name:"uuid-c", UserKey:strings.Repeat("c",64)}
+			psk := strings.Repeat("p",64)
+			r := &echoRouter{seen:make(chan adapter.InboundContext,16)}
+			reg := inbound.NewRegistry()
+			RegisterInbound(reg)
+			opts := option.SnellInboundOptions{Version:version, PSK:psk, RequireUsers:true, Users:[]option.SnellUser{a,b}}
+			empty := opts
+			empty.Users = nil
+			if _, err := reg.Create(context.Background(),r,log.NewNOPFactory().Logger(),"test",TypeSnell,&empty); err == nil {
+				t.Fatal("empty startup authorized")
+			}
+			raw, err := reg.Create(context.Background(),r,log.NewNOPFactory().Logger(),"test",TypeSnell,&opts)
+			if err != nil { t.Fatal(err) }
+			h := raw.(*Inbound)
+			t.Cleanup(func(){ _ = h.Close() })
+			if err = h.Start(adapter.StartStateStart); err != nil { t.Fatal(err) }
+			addr := h.listener.TCPListener().Addr().String()
+			connect := func(u option.SnellUser) net.Conn {
+				t.Helper()
+				var client snellproto.Method
+				var err error
+				if version == 5 {
+					client,err = snellv4.NewClient(snellv4.ClientOptions{PSK:[]byte(psk),UserKey:[]byte(u.UserKey),ObfsMode:snellproto.ObfsModeNone})
+				} else {
+					client,err = snellv6.NewClient(snellv6.ClientOptions{PSK:[]byte(psk),UserKey:[]byte(u.UserKey),Mode:snellv6.ModeDefault})
+				}
+				if err != nil { t.Fatal(err) }
+				tcp,err := net.DialTimeout("tcp",addr,3*time.Second)
+				if err != nil { t.Fatal(err) }
+				t.Cleanup(func(){ _ = tcp.Close() })
+				_ = tcp.SetDeadline(time.Now().Add(5*time.Second))
+				conn,err := client.DialConn(tcp,M.ParseSocksaddrHostPort("127.0.0.1",9))
+				if err != nil { t.Fatal(err) }
+				return conn
+			}
+			echo := func(conn net.Conn) {
+				t.Helper()
+				_ = conn.SetDeadline(time.Now().Add(5*time.Second))
+				if _,err := conn.Write([]byte("ping")); err != nil { t.Fatal(err) }
+				buf := make([]byte,4)
+				if _,err := io.ReadFull(conn,buf); err != nil || string(buf)!="ping" { t.Fatalf("echo failed: %v",err) }
+			}
+			seen := func(name string) {
+				t.Helper()
+				select {
+				case m := <-r.seen:
+					if m.User != name || m.InboundType != TypeSnell || m.Network != N.NetworkTCP { t.Fatal("bad authenticated metadata") }
+				case <-time.After(5*time.Second): t.Fatal("missing router metadata")
+				}
+			}
+			reject := func(conn net.Conn) {
+				t.Helper()
+				_ = conn.SetDeadline(time.Now().Add(3*time.Second))
+				if _,err := conn.Write([]byte("ping")); err != nil { return }
+				var buf [4]byte
+				n,err := conn.Read(buf[:])
+				if n != 0 || err == nil { t.Fatal("revoked transport forwarded payload") }
+				var ne net.Error
+				if errors.As(err,&ne) && ne.Timeout() { t.Fatal("revoked transport was not promptly closed") }
+			}
+			ac,bc := connect(a),connect(b)
+			echo(ac); seen(a.Name)
+			echo(bc); seen(b.Name)
+			if err = h.UpdateUsers([]option.SnellUser{a,a}); err == nil { t.Fatal("invalid update accepted") }
+			echo(ac)
+			if err = h.UpdateUsers([]option.SnellUser{b,c}); err != nil { t.Fatal(err) }
+			reject(ac)
+			echo(bc)
+			cc := connect(c); echo(cc); seen(c.Name)
+			c.UserKey = strings.Repeat("d",64)
+			if err = h.UpdateUsers([]option.SnellUser{b,c}); err != nil { t.Fatal(err) }
+			reject(cc)
+			echo(bc)
+			dc := connect(c); echo(dc); seen(c.Name)
+			if err = h.UpdateUsers(nil); err != nil { t.Fatal(err) }
+			reject(dc); reject(bc)
+			if err = h.UpdateUsers([]option.SnellUser{a}); err != nil { t.Fatal(err) }
+			echo(connect(a)); seen(a.Name)
+			if h.listener.TCPListener().Addr().String() != addr { t.Fatal("listener was replaced") }
+		})
+	}
+}
