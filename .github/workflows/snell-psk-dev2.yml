@@ -1,0 +1,35 @@
+name: Snell dev2 independent PSK integration
+on:
+  push:
+    branches: ["feature/snell-psk-dev2"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  baseline:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.11'
+      - run: go test -mod=readonly -race -count=1 ./protocol/snell
+      - run: go test -mod=readonly -run '^$' ./include ./adapter/... ./protocol/anytls ./protocol/shadowsocks ./protocol/trojan
+  psk-native:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.11'
+      - name: Syntax validation
+        run: |
+          bash -n scripts/snell-dev2-prepare-psk.sh
+          bash -n scripts/snell-dev2-psk-probe.sh
+          python3 -m py_compile compat/patch-snell-psk.py
+      - name: Independent PSK native inbound tests
+        run: bash scripts/snell-dev2-psk-probe.sh
+      - name: Verify original module files
+        if: always()
+        run: git diff --exit-code -- go.mod go.sum

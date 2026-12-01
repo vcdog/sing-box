@@ -5,6 +5,7 @@ package snell
 import (
 	"context"
 	"errors"
+	"maps"
 	"net"
 	"sync"
 	"sync/atomic"
@@ -46,7 +47,6 @@ type Inbound struct {
 	inbound.Adapter
 	router adapter.ConnectionRouterEx
 	listener *listener.Listener
-	psk string
 	service managedService
 
 	// Serializes lifecycle changes, admission and publication of the
@@ -55,6 +55,7 @@ type Inbound struct {
 	mu sync.Mutex
 	users map[string]string
 	sessions map[*transport]struct{}
+	pending int
 	closed bool
 	started bool
 }
@@ -70,6 +71,7 @@ type transport struct {
 	// Protected by owner.mu.
 	identity credential
 	revoked bool
+	pending bool
 }
 
 // finish closes the physical transport (not just a logical reuse stream).
@@ -82,6 +84,10 @@ func (t *transport) finish(err error) {
 	_ = t.Conn.Close()
 	t.owner.mu.Lock()
 	delete(t.owner.sessions, t)
+	if t.pending {
+		t.pending = false
+		t.owner.pending--
+	}
 	t.owner.mu.Unlock()
 	if t.callback != nil {
 		t.callback(err)
@@ -104,27 +110,26 @@ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLo
 	if opts.Detour != "" {
 		return nil, errors.New("snell: preview does not support inbound detour")
 	}
-	users := toManaged(opts.Users)
-	if _, err := NewManagedUsers(ManagedConfig{Version: opts.Version, ServerPSK: opts.PSK, Mode: opts.Mode, RequireUsers: opts.RequireUsers, Users: users}); err != nil {
+	if err := validatePSKConfig(opts); err != nil {
 		return nil, err
 	}
 	h := &Inbound{
 		Adapter: inbound.NewAdapter(TypeSnell, tag),
-		router: router, psk: opts.PSK,
+		router: router,
 		users: make(map[string]string), sessions: make(map[*transport]struct{}),
 	}
 	var err error
 	switch opts.Version {
 	case 5:
 		h.service, err = snellv5.NewMultiService[credential](snellv5.ServiceOptions{
-			PSK: []byte(opts.PSK), ObfsMode: snellproto.ObfsModeNone, Handler: (*protocolHandler)(h),
+			MultiUserAuthentication: snellproto.MultiUserAuthenticationPSK, ObfsMode: snellproto.ObfsModeNone, Handler: (*protocolHandler)(h),
 		})
 	case 6:
 		var mode snellv6.Mode
 		mode, err = snellv6.ParseMode(opts.Mode)
 		if err != nil { return nil, err }
 		h.service, err = snellv6.NewMultiService[credential](snellv6.ServerOptions{
-			PSK: []byte(opts.PSK), Mode: mode, Handler: (*protocolHandler)(h),
+			MultiUserAuthentication: snellproto.MultiUserAuthenticationPSK, Mode: mode, Handler: (*protocolHandler)(h),
 		})
 	}
 	if err != nil { return nil, err }
@@ -134,12 +139,6 @@ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLo
 		Listen: opts.ListenOptions, ConnectionHandler: h,
 	})
 	return h, nil
-}
-
-func toManaged(users []option.SnellUser) []ManagedUser {
-	out := make([]ManagedUser, len(users))
-	for i, u := range users { out[i] = ManagedUser{Name:u.Name, UserKey:u.UserKey} }
-	return out
 }
 
 func (h *Inbound) Start(stage adapter.StartStage) error {
@@ -174,7 +173,7 @@ func (h *Inbound) Close() error {
 // a future valid snapshot. Unchanged authenticated transports stay alive.
 // No calls to the library's single-user constructor are permitted.
 func (h *Inbound) UpdateUsers(users []option.SnellUser) error {
-	snapshot, err := validateUsers(h.psk, toManaged(users))
+	snapshot, err := validatePSKUsers(users)
 	if err != nil { return err }
 	next := make(map[string]string, len(snapshot.users))
 	ids := make([]credential, 0, len(snapshot.users))
@@ -186,11 +185,13 @@ func (h *Inbound) UpdateUsers(users []option.SnellUser) error {
 	}
 	h.mu.Lock()
 	if h.closed { h.mu.Unlock(); return net.ErrClosed }
+	// Preserve hot-key ranking for unchanged snapshots.
+	if maps.Equal(h.users, next) { h.mu.Unlock(); return nil }
 	if err = h.service.UpdateUsers(ids, keys); err != nil { h.mu.Unlock(); return err }
 	h.users = next
 	var victims []*transport
 	for s := range h.sessions {
-		if s.identity.name != "" && next[s.identity.name] != s.identity.key {
+		if len(next) == 0 || (s.identity.name != "" && next[s.identity.name] != s.identity.key) {
 			s.revoked = true
 			victims = append(victims, s)
 		}
@@ -219,13 +220,14 @@ func (h *Inbound) CloseUserTransports(name string) int {
 
 func (h *Inbound) NewConnectionEx(ctx context.Context, conn net.Conn, metadata adapter.InboundContext, onClose N.CloseHandlerFunc) {
 	h.mu.Lock()
-	if h.closed || len(h.users) == 0 {
+	if h.closed || len(h.users) == 0 || h.pending >= maxPendingHandshakes {
 		h.mu.Unlock()
 		N.CloseOnHandshakeFailure(conn, onClose, errRevoked)
 		return
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	s := &transport{Conn: conn, owner: h, cancel: cancel, callback: onClose}
+	s := &transport{Conn: conn, owner: h, cancel: cancel, callback: onClose, pending:true}
+	h.pending++
 	h.sessions[s] = struct{}{}
 	h.mu.Unlock()
 	// Bound unauthenticated handshakes (also covers the first UDP packet).
@@ -254,6 +256,7 @@ func (h *Inbound) authorize(ctx context.Context) (*transport, string, bool) {
 	if s.identity.name == "" {
 		if err := s.Conn.SetReadDeadline(time.Time{}); err != nil { return s, "", false }
 		s.identity = id
+		if s.pending { s.pending = false; h.pending-- }
 	} else if s.identity != id {
 		// One physical transport must never change accounting identity.
 		return s, "", false

@@ -41,16 +41,20 @@ func (r *echoRouter) RoutePacketConnectionEx(_ context.Context, conn N.PacketCon
 }
 
 func TestNativeRegistryAndRevocation(t *testing.T) {
-	for _, version := range []int{5,6} {
-		t.Run(map[int]string{5:"v5",6:"v6"}[version], func(t *testing.T) {
-			a := option.SnellUser{Name:"uuid-a", UserKey:strings.Repeat("a",64)}
-			b := option.SnellUser{Name:"uuid-b", UserKey:strings.Repeat("b",64)}
-			c := option.SnellUser{Name:"uuid-c", UserKey:strings.Repeat("c",64)}
-			psk := strings.Repeat("p",64)
+	for _, tc := range []struct{ version int; mode, name string }{
+		{5,"","v5"}, {6,"default","v6-default"}, {6,"unshaped","v6-unshaped"},
+	} {
+		version, mode := tc.version, tc.mode
+		t.Run(tc.name, func(t *testing.T) {
+			a := option.SnellUser{Name:"uuid-a", PSK:strings.Repeat("a",64)}
+			b := option.SnellUser{Name:"uuid-b", PSK:strings.Repeat("b",64)}
+			c := option.SnellUser{Name:"uuid-c", PSK:strings.Repeat("c",64)}
+			v6mode, err := snellv6.ParseMode(mode)
+			if err != nil { t.Fatal(err) }
 			r := &echoRouter{seen:make(chan adapter.InboundContext,16)}
 			reg := inbound.NewRegistry()
 			RegisterInbound(reg)
-			opts := option.SnellInboundOptions{Version:version, PSK:psk, RequireUsers:true, Users:[]option.SnellUser{a,b}}
+			opts := option.SnellInboundOptions{Version:version, MultiUserAuthentication:"psk", Mode:mode, RequireUsers:true, Users:[]option.SnellUser{a,b}}
 			empty := opts
 			empty.Users = nil
 			if _, err := reg.Create(context.Background(),r,log.NewNOPFactory().Logger(),"test",TypeSnell,&empty); err == nil {
@@ -67,9 +71,9 @@ func TestNativeRegistryAndRevocation(t *testing.T) {
 				var client snellproto.Method
 				var err error
 				if version == 5 {
-					client,err = snellv4.NewClient(snellv4.ClientOptions{PSK:[]byte(psk),UserKey:[]byte(u.UserKey),ObfsMode:snellproto.ObfsModeNone})
+					client,err = snellv4.NewClient(snellv4.ClientOptions{PSK:[]byte(u.PSK),ObfsMode:snellproto.ObfsModeNone})
 				} else {
-					client,err = snellv6.NewClient(snellv6.ClientOptions{PSK:[]byte(psk),UserKey:[]byte(u.UserKey),Mode:snellv6.ModeDefault})
+					client,err = snellv6.NewClient(snellv6.ClientOptions{PSK:[]byte(u.PSK),Mode:v6mode})
 				}
 				if err != nil { t.Fatal(err) }
 				tcp,err := net.DialTimeout("tcp",addr,3*time.Second)
@@ -108,19 +112,25 @@ func TestNativeRegistryAndRevocation(t *testing.T) {
 			ac,bc := connect(a),connect(b)
 			echo(ac); seen(a.Name)
 			echo(bc); seen(b.Name)
+			reject(connect(option.SnellUser{Name:"unknown",PSK:strings.Repeat("z",64)}))
+			select { case <-r.seen: t.Fatal("unknown PSK reached router"); default: }
 			if err = h.UpdateUsers([]option.SnellUser{a,a}); err == nil { t.Fatal("invalid update accepted") }
 			echo(ac)
 			if err = h.UpdateUsers([]option.SnellUser{b,c}); err != nil { t.Fatal(err) }
 			reject(ac)
+			reject(connect(a))
 			echo(bc)
 			cc := connect(c); echo(cc); seen(c.Name)
-			c.UserKey = strings.Repeat("d",64)
+			oldC := c
+			c.PSK = strings.Repeat("d",64)
 			if err = h.UpdateUsers([]option.SnellUser{b,c}); err != nil { t.Fatal(err) }
 			reject(cc)
+			reject(connect(oldC))
 			echo(bc)
 			dc := connect(c); echo(dc); seen(c.Name)
 			if err = h.UpdateUsers(nil); err != nil { t.Fatal(err) }
 			reject(dc); reject(bc)
+			reject(connect(a))
 			if err = h.UpdateUsers([]option.SnellUser{a}); err != nil { t.Fatal(err) }
 			echo(connect(a)); seen(a.Name)
 			if h.listener.TCPListener().Addr().String() != addr { t.Fatal("listener was replaced") }
