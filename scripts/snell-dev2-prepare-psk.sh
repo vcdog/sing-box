@@ -19,6 +19,9 @@ copy_module() {
 copy_module github.com/sagernet/sing@v0.8.2 .snell-compat/sing
 copy_module github.com/reF1nd/sing-snell@v0.0.0-20260927103919-96ee7c6bc2e1 .snell-compat/sing-snell
 python3 compat/sing-v0.8.2/patch-sing.py compat/sing-v0.8.2 .snell-compat/sing
+test ! -e .snell-compat/sing/common/bufio/snell_packet_batch.go
+cp compat/sing-v0.8.2/snell_packet_batch.go .snell-compat/sing/common/bufio/
+cp scripts/testdata/psk_batch_fallback_test.go .snell-compat/sing/common/bufio/xboard_batch_fallback_test.go
 python3 compat/patch-snell-psk.py .snell-compat/sing-snell
 cp scripts/testdata/psk_scan_bound_test.go .snell-compat/sing-snell/internal/multiuser/xboard_scan_bound_test.go
 go mod edit -require=github.com/sagernet/sing-snell@v0.0.0-20260904135315-bc5a12ac736f
