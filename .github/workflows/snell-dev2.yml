@@ -25,19 +25,15 @@ jobs:
         run: go test -mod=readonly -count=1 -run '^$' ./adapter/... ./common/uot ./common/listener ./protocol/anytls ./protocol/shadowsocks ./protocol/trojan
       - name: Verify tracked dependency files were not changed
         run: git diff --exit-code -- go.mod go.sum
-  dependency-probe:
+  legacy-backport:
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        profile: [legacy-sing, aligned-tun, aligned-core]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version: '1.26.x'
-      - name: Probe isolated dependency profile
-        run: bash scripts/snell-dev2-dependency-probe.sh "${{ matrix.profile }}"
+      - name: Validate minimal upstream network error backport and real Snell loopback
+        run: bash scripts/snell-dev2-legacy-backport.sh
       - name: Verify tracked dependency files were not changed
         if: always()
         run: git diff --exit-code -- go.mod go.sum

@@ -27,3 +27,13 @@ Initial CI run 46590070636: managed-users passed, dependency-probe failed. Addin
 The revised CI separately checks the unchanged cedar module graph and three isolated profiles: legacy-sing (force the old sing API), aligned-tun (update the known conflicting companion), and aligned-core (test the matched protocol-family dependency versions from official sing-box v1.14.6). The profiles are experiments, not approved dependencies. Every job remains strict: failures are not ignored. An unsuccessful candidate is useful evidence against that dependency route. A successful candidate only clears the selected compile gate, not runtime, security, or full protocol regression.
 
 The committed go.mod/go.sum remain untouched. No runtime integration or release is authorized by a successful probe.
+
+## Follow-up: all unpatched profiles rejected
+
+Run 46591015936 passed managed-users and cedar-baseline, but all three dependency profiles failed. legacy-sing lacks N.ErrPacketTooBig; aligned-tun and aligned-core removed tun.DirectRouteContext and tun.DirectRouteDestination required by cedar. Do not treat these profiles as viable. Their script remains for historical reproduction; they are not rerun on every push.
+
+The next strict CI candidate is legacy-backport: add the two exact upstream platform errno constants to a temporary copy of sing v0.8.2 and retain the original sing-tun. In addition to selected cedar package compilation, test actual Snell v4-client/v5-server and v6 TCP loopback with two authorized UserKeys on the same listener and missing/invalid credentials. No production module graph or listeners are changed. This is a compatibility candidate; runtime registration, safe updates, UDP, authenticated accounting, connection revocation, standard PSK authentication, real Surge/Mihomo clients and full builds are still outstanding.
+
+## Deployment boundary
+
+The intended product is Xboard-Node Snell Edition, running independently of cedar's official service: xboard-node-snell, /etc/xboard-node-snell/, xboard-node-snell.service, xbctl-snell, and version-pinned vcdog releases. Native protocol support does not imply replacing the 33 existing production nodes. Use separate bindings, ports, health endpoints, credentials and runtime state; no duplicate management of the same node or Machine. The standalone service/CLI and release pipeline are not implemented yet.
