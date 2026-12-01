@@ -23,6 +23,8 @@ test ! -e .snell-compat/sing/common/bufio/snell_packet_batch.go
 cp compat/sing-v0.8.2/snell_packet_batch.go .snell-compat/sing/common/bufio/
 cp scripts/testdata/psk_batch_fallback_test.go .snell-compat/sing/common/bufio/xboard_batch_fallback_test.go
 python3 compat/patch-snell-psk.py .snell-compat/sing-snell
+cp compat/snell-psk/xboard_replay.go .snell-compat/sing-snell/snellv6/
+cp scripts/testdata/psk_replay_guard_test.go .snell-compat/sing-snell/snellv6/xboard_replay_test.go
 cp scripts/testdata/psk_scan_bound_test.go .snell-compat/sing-snell/internal/multiuser/xboard_scan_bound_test.go
 go mod edit -require=github.com/sagernet/sing-snell@v0.0.0-20260904135315-bc5a12ac736f
 go mod edit -replace="github.com/sagernet/sing=$PWD/.snell-compat/sing"

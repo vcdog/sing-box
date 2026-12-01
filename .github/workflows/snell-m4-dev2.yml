@@ -1,0 +1,46 @@
+name: Snell M4 safety and performance
+on:
+  push:
+    branches: ["feature/snell-m4-dev2"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  baseline:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.11'
+      - run: go test -mod=readonly -race -count=1 ./protocol/snell
+      - run: go test -mod=readonly -run '^$' ./include ./adapter/... ./protocol/anytls ./protocol/shadowsocks ./protocol/trojan
+  safety:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.11'
+      - name: Legacy, PSK and M4 replay / admission checks
+        run: bash scripts/snell-dev2-psk-probe.sh
+      - if: always()
+        run: git diff --exit-code -- go.mod go.sum
+  performance-pilot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.11'
+      - name: Measure real PSK handshake samples
+        run: |
+          set -o pipefail
+          bash scripts/snell-m4-performance.sh 2>&1 | tee m4-performance.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: m4-performance-pilot
+          path: m4-performance.log
