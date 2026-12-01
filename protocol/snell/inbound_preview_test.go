@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -66,7 +67,7 @@ func TestNativeRegistryAndRevocation(t *testing.T) {
 			t.Cleanup(func(){ _ = h.Close() })
 			if err = h.Start(adapter.StartStateStart); err != nil { t.Fatal(err) }
 			addr := h.listener.TCPListener().Addr().String()
-			connect := func(u option.SnellUser) net.Conn {
+			dial := func(u option.SnellUser) (net.Conn,error) {
 				t.Helper()
 				var client snellproto.Method
 				var err error
@@ -80,8 +81,12 @@ func TestNativeRegistryAndRevocation(t *testing.T) {
 				if err != nil { t.Fatal(err) }
 				t.Cleanup(func(){ _ = tcp.Close() })
 				_ = tcp.SetDeadline(time.Now().Add(5*time.Second))
-				conn,err := client.DialConn(tcp,M.ParseSocksaddrHostPort("127.0.0.1",9))
-				if err != nil { t.Fatal(err) }
+				return client.DialConn(tcp,M.ParseSocksaddrHostPort("127.0.0.1",9))
+			}
+			connect := func(u option.SnellUser) net.Conn {
+				t.Helper()
+				conn,err:=dial(u)
+				if err!=nil { t.Fatal(err) }
 				return conn
 			}
 			echo := func(conn net.Conn) {
@@ -99,38 +104,50 @@ func TestNativeRegistryAndRevocation(t *testing.T) {
 				case <-time.After(5*time.Second): t.Fatal("missing router metadata")
 				}
 			}
+			requireClosed := func(err error) {
+				t.Helper()
+				if errors.Is(err,io.EOF)||errors.Is(err,net.ErrClosed)||errors.Is(err,syscall.ECONNRESET)||errors.Is(err,syscall.EPIPE)||errors.Is(err,io.ErrUnexpectedEOF) { return }
+				t.Fatalf("expected explicit transport closure, got %v",err)
+			}
 			reject := func(conn net.Conn) {
 				t.Helper()
 				_ = conn.SetDeadline(time.Now().Add(3*time.Second))
-				if _,err := conn.Write([]byte("ping")); err != nil { return }
+				if _,err := conn.Write([]byte("ping")); err != nil { requireClosed(err);return }
 				var buf [4]byte
 				n,err := conn.Read(buf[:])
 				if n != 0 || err == nil { t.Fatal("revoked transport forwarded payload") }
-				var ne net.Error
-				if errors.As(err,&ne) && ne.Timeout() { t.Fatal("revoked transport was not promptly closed") }
+				requireClosed(err)
+			}
+			rejectNew := func(u option.SnellUser) {
+				t.Helper()
+				// Empty ACL may reset the TCP connection while the client is
+				// still writing its initial encrypted request.
+				conn,err:=dial(u)
+				if err!=nil { requireClosed(err) }else{ reject(conn) }
+				select {case <-r.seen:t.Fatal("rejected PSK reached router");default:}
 			}
 			ac,bc := connect(a),connect(b)
 			echo(ac); seen(a.Name)
 			echo(bc); seen(b.Name)
-			reject(connect(option.SnellUser{Name:"unknown",PSK:strings.Repeat("z",64)}))
+			rejectNew(option.SnellUser{Name:"unknown",PSK:strings.Repeat("z",64)})
 			select { case <-r.seen: t.Fatal("unknown PSK reached router"); default: }
 			if err = h.UpdateUsers([]option.SnellUser{a,a}); err == nil { t.Fatal("invalid update accepted") }
 			echo(ac)
 			if err = h.UpdateUsers([]option.SnellUser{b,c}); err != nil { t.Fatal(err) }
 			reject(ac)
-			reject(connect(a))
+			rejectNew(a)
 			echo(bc)
 			cc := connect(c); echo(cc); seen(c.Name)
 			oldC := c
 			c.PSK = strings.Repeat("d",64)
 			if err = h.UpdateUsers([]option.SnellUser{b,c}); err != nil { t.Fatal(err) }
 			reject(cc)
-			reject(connect(oldC))
+			rejectNew(oldC)
 			echo(bc)
 			dc := connect(c); echo(dc); seen(c.Name)
 			if err = h.UpdateUsers(nil); err != nil { t.Fatal(err) }
 			reject(dc); reject(bc)
-			reject(connect(a))
+			rejectNew(a)
 			if err = h.UpdateUsers([]option.SnellUser{a}); err != nil { t.Fatal(err) }
 			echo(connect(a)); seen(a.Name)
 			if h.listener.TCPListener().Addr().String() != addr { t.Fatal("listener was replaced") }
