@@ -32,6 +32,10 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: '1.26.x'
+      - name: Validate compatibility scripts before execution
+        run: |
+          bash -n scripts/snell-dev2-legacy-backport.sh
+          python3 -m py_compile compat/sing-v0.8.2/patch-sing.py
       - name: Validate minimal upstream network error backport and real Snell loopback
         run: bash scripts/snell-dev2-legacy-backport.sh
       - name: Verify tracked dependency files were not changed

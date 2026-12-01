@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Backport the reviewed missing network interfaces and error constants. Do not patch
-# the global module cache, or replace the committed cedar go.mod/go.sum.
+# Backport the reviewed missing network interfaces and error constants.
+# Do not patch the global module cache or the committed module graph.
 root=$(git rev-parse --show-toplevel)
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -28,23 +28,13 @@ go version
 go list -mod=mod -m github.com/sagernet/sing github.com/sagernet/sing-tun github.com/sagernet/sing-snell
 cp scripts/testdata/snell_wire_test.go protocol/snell/wire_compat_test.go
 cp scripts/testdata/snell_vectorised_test.go protocol/snell/vectorised_compat_test.go
-# Compile all Snell library packages needed by the wire test first. Report
-# build errors separately from test assertions, with no ignored failures.
-go test -mod=mod -run '^
 
-# Verify actual v4-client/v5-server and v6-client/v6-server UserKey traffic
-# over TCP loopback, including missing and invalid credentials.
+# Separate compiler diagnostics from assertions.
+go test -mod=mod -run '^$' ./protocol/snell
+
+# Real TCP loopback, creator dispatch and managed authorization race tests.
 go test -mod=mod -race -count=1 -timeout=90s -v ./protocol/snell
 
-# Check cedar adapter/protocol compilation with the same module graph.
-go test -mod=mod -count=1 -run '^$' ./adapter/... ./common/uot ./common/listener ./protocol/anytls ./protocol/shadowsocks ./protocol/trojan
-printf 'Legacy sing backport passed wire and selected compile checks.\n'
- ./protocol/snell
-
-# Verify actual v4-client/v5-server and v6-client/v6-server UserKey traffic
-# over TCP loopback, including missing and invalid credentials.
-go test -mod=mod -race -count=1 -timeout=90s -v ./protocol/snell
-
-# Check cedar adapter/protocol compilation with the same module graph.
+# Selected cedar adapter and protocol compilation with the same graph.
 go test -mod=mod -count=1 -run '^$' ./adapter/... ./common/uot ./common/listener ./protocol/anytls ./protocol/shadowsocks ./protocol/trojan
 printf 'Legacy sing backport passed wire and selected compile checks.\n'
