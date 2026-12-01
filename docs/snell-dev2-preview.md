@@ -37,3 +37,7 @@ The next strict CI candidate is legacy-backport: add the two exact upstream plat
 ## Deployment boundary
 
 The intended product is Xboard-Node Snell Edition, running independently of cedar's official service: xboard-node-snell, /etc/xboard-node-snell/, xboard-node-snell.service, xbctl-snell, and version-pinned vcdog releases. Native protocol support does not imply replacing the 33 existing production nodes. Use separate bindings, ports, health endpoints, credentials and runtime state; no duplicate management of the same node or Machine. The standalone service/CLI and release pipeline are not implemented yet.
+
+## Vectorised compatibility follow-up
+
+Run 46592158453: cedar-baseline and managed-users passed; legacy-backport failed on N.VectorisedWriteCreator. Audited Snell v4/v5/v6 record, client, reuse and packet source; the packet paths additionally reference PacketBatchWriter and PacketBatchWriteCreator. Backport those three upstream interfaces and the minimal creator-dispatch implementation into a disposable sing v0.8.2 copy. Preserve the original fallback code and avoid newer recursive unwrapping. Add a dispatch behavior test and correct the loopback fixture's logical EOF and completion callback. This remains a candidate, not a successful production port. No changes to the tracked module graph, no release.

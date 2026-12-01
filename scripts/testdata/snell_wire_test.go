@@ -21,16 +21,29 @@ import (
 type wireEcho struct{}
 
 func (wireEcho) NewConnectionEx(ctx context.Context, conn net.Conn, _, _ M.Socksaddr, onClose N.CloseHandlerFunc) {
-	defer conn.Close()
+	var err error
+	defer func() {
+		if onClose != nil {
+			onClose(err)
+		}
+	}()
 	name, ok := auth.UserFromContext[string](ctx)
 	if !ok {
+		err = errors.New("missing authenticated identity")
 		return
 	}
 	data := make([]byte, 4)
-	if _, err := io.ReadFull(conn, data); err != nil {
+	if _, err = io.ReadFull(conn, data); err != nil {
 		return
 	}
-	_, _ = conn.Write([]byte(name + ":" + string(data)))
+	// Wait for the client's logical EOF, then send the echo. The protocol
+	// server owns transport closure and reuse-session completion.
+	var tail [1]byte
+	if n, e := conn.Read(tail[:]); n != 0 || !errors.Is(e, io.EOF) {
+		err = errors.New("missing logical EOF after request")
+		return
+	}
+	_, err = conn.Write([]byte(name + ":" + string(data)))
 }
 
 func (wireEcho) NewPacketConnectionEx(_ context.Context, conn N.PacketConn, _, _ M.Socksaddr, _ N.CloseHandlerFunc) {
@@ -109,7 +122,9 @@ func TestLegacySnellWire(t *testing.T) {
 						defer raw.Close()
 						_ = raw.SetDeadline(time.Now().Add(5 * time.Second))
 						source := M.ParseSocksaddrHostPort("127.0.0.1", uint16(raw.RemoteAddr().(*net.TCPAddr).Port))
-						result <- server.NewConnection(context.Background(), raw, source, func(error) {})
+						ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+						defer cancel()
+						result <- server.NewConnection(ctx, raw, source, func(error) {})
 					}()
 					client, err := makeClient(tc.key)
 					if err != nil {
@@ -125,6 +140,9 @@ func TestLegacySnellWire(t *testing.T) {
 					if err == nil {
 						defer conn.Close()
 						_, err = conn.Write([]byte("ping"))
+						if err == nil && tc.want != "" {
+							err = N.CloseWrite(conn)
+						}
 					}
 					if tc.want != "" {
 						if err != nil {
@@ -134,8 +152,18 @@ func TestLegacySnellWire(t *testing.T) {
 						if _, err = io.ReadFull(conn, response); err != nil || string(response) != tc.want {
 							t.Fatalf("wrong authenticated identity or payload: %q, %v", response, err)
 						}
-						if err = <-result; err != nil {
-							t.Fatal(err)
+						var tail [1]byte
+						if n, e := conn.Read(tail[:]); n != 0 || !errors.Is(e, io.EOF) {
+							t.Fatalf("expected logical EOF, got %d, %v", n, e)
+						}
+						_ = raw.Close()
+						select {
+						case err = <-result:
+							if err != nil {
+								t.Fatal(err)
+							}
+						case <-time.After(9 * time.Second):
+							t.Fatal("server did not complete logical session")
 						}
 					} else {
 						if err == nil {
