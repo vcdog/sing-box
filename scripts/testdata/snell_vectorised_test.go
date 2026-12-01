@@ -61,3 +61,25 @@ func TestLegacyVectorisedCreator(t *testing.T) {
 		t.Fatal("creator refusal was bypassed")
 	}
 }
+
+func TestLegacyReadWaitBufferSize(t *testing.T) {
+	for _, n := range []int{1, 16383, 32768} {
+		o := N.ReadWaitOptions{FrontHeadroom: 64, RearHeadroom: 32, MTU: 128}
+		b := o.NewBufferSize(n)
+		if b.Start() != 64 || b.Len() != 0 || b.FreeLen() < n {
+			b.Release()
+			t.Fatal("explicit record size or front headroom not preserved")
+		}
+		_, err := b.Write(bytes.Repeat([]byte{0x5a}, n))
+		if err != nil || b.Len() != n {
+			b.Release()
+			t.Fatal("record allocation truncated")
+		}
+		o.PostReturn(b)
+		if b.FreeLen() < 32 {
+			b.Release()
+			t.Fatal("rear headroom not restored")
+		}
+		b.Release()
+	}
+}

@@ -10,7 +10,7 @@ source = pathlib.Path(sys.argv[1])
 dest = pathlib.Path(sys.argv[2])
 if not (dest / "go.mod").is_file():
     raise SystemExit("missing module copy")
-for name in ("packet_errno_posix.go", "packet_errno_windows.go", "snell_vectorised.go"):
+for name in ("packet_errno_posix.go", "packet_errno_windows.go", "snell_vectorised.go", "snell_read_wait.go"):
     target = dest / "common" / "network" / name
     if target.exists():
         raise SystemExit(f"refusing to overwrite {target}")
