@@ -1,0 +1,21 @@
+# dev.2 cedar-compatible kernel foundation
+
+Base: cedar2025/sing-box testing, 2e665cb7e295949ba7c5536f9b7754f94ab78cee.
+The immutable cedar-base branch retains that exact revision.
+The deleted official-fork preview has been superseded. Its strict managed-user validation is reconstructed here independently of the wire protocol.
+
+## Implemented
+
+- Explicit managed mode, reject empty startup and invalid/duplicate identities or keys.
+- Concurrent immutable user snapshots with stable identity mapping, atomic replacement and deny-all empty updates.
+- No fallback to the shared PSK in managed lookups.
+- Race and 2000-user authorization-map tests.
+- Isolated dependency compatibility probe; committed go.mod/go.sum remain unchanged.
+
+## Important boundaries
+
+This package is an authorization foundation, not a registered Snell inbound. No network listeners, no protocol handshake, no live TCP/UDP revocation, no Xboard integration or billing. A successful lookup is not proof of wire authentication. The shared-PSK + UserKey scheme requires security review and independent client tests. The 2000-user test is only a map/identity test, not concurrent proxy throughput.
+
+The cedar baseline requires sing v0.8.2. The candidate sing-snell revision 6dfe590430a8 requires a newer sing v0.9.7 pseudo-version; it may change transitive APIs. The probe is in a temporary checkout and does not update either committed dependency file. A pass is necessary but not sufficient. A failure must block runtime integration; review compiler errors and choose a compatible port or reconcile the cedar API changes on a newer base.
+
+Preserve cedar's UpdatableInbound interface, connection tracking, and native protocol behavior. Do not release or deploy this branch. No runtime capability is advertised until integration and revocation tests pass.
