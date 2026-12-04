@@ -27,36 +27,7 @@ func validatePSKUsers(users []option.SnellUser) (*userSnapshot, error) {
 	return validateUsers("", managed)
 }
 
-var shadowPassword = regexp.MustCompile(`^[a-f0-9]{64}package snell
-
-import (
-	"errors"
-	"net/netip"
-	"regexp"
-	"github.com/sagernet/sing-box/option"
-)
-
-// Development admission bounds, not production sizing recommendations.
-const (
-	maxPSKUsers = 2000
-	maxPendingHandshakes = 32
-)
-
-func validatePSKUsers(users []option.SnellUser) (*userSnapshot, error) {
-	if len(users) > maxPSKUsers {
-		return nil, errors.New("snell: preview user limit exceeded")
-	}
-	managed := make([]ManagedUser, len(users))
-	for i, user := range users {
-		if user.UserKey != "" {
-			return nil, errors.New("snell: UserKey is forbidden in PSK mode")
-		}
-		managed[i] = ManagedUser{Name: user.Name, UserKey: user.PSK}
-	}
-	return validateUsers("", managed)
-}
-
-)
+var shadowPassword = regexp.MustCompile("^[a-f0-9]{64}$")
 
 func validatePSKConfig(opts option.SnellInboundOptions) error {
 	if !opts.RequireUsers || opts.MultiUserAuthentication != "psk" || opts.PSK != "" {
