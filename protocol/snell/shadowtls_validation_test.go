@@ -1,0 +1,32 @@
+package snell
+
+import (
+ "net/netip"
+ "strings"
+ "testing"
+
+ "github.com/sagernet/sing-box/option"
+ "github.com/sagernet/sing/common/json/badoption"
+)
+func TestShadowTLSPreviewValidation(t *testing.T){
+ addr:=badoption.Addr(netip.MustParseAddr("127.0.0.1"))
+ opts:=option.SnellInboundOptions{
+  ListenOptions:option.ListenOptions{Listen:&addr,ListenPort:43210},
+  Version:6,RequireUsers:true,MultiUserAuthentication:"psk",
+  Users:[]option.SnellUser{{Name:"user",PSK:strings.Repeat("a",64)}},
+  ShadowTLS:&option.SnellShadowTLSPreviewOptions{Password:strings.Repeat("b",64),HandshakePort:43211},
+ }
+ if e:=validatePSKConfig(opts);e!=nil{t.Fatal(e)}
+ for _,bad:=range []func(*option.SnellInboundOptions){
+  func(o *option.SnellInboundOptions){o.Listen=nil},
+  func(o *option.SnellInboundOptions){a:=badoption.Addr(netip.MustParseAddr("0.0.0.0"));o.Listen=&a},
+  func(o *option.SnellInboundOptions){o.ListenPort=0},
+  func(o *option.SnellInboundOptions){o.ShadowTLS.HandshakePort=443},
+  func(o *option.SnellInboundOptions){o.ShadowTLS.HandshakePort=o.ListenPort},
+  func(o *option.SnellInboundOptions){o.ShadowTLS.Password=o.Users[0].PSK},
+  func(o *option.SnellInboundOptions){o.ShadowTLS.Password="short"},
+ }{
+  copy:=opts;shadow:=*opts.ShadowTLS;copy.ShadowTLS=&shadow;bad(&copy)
+  if validatePSKConfig(copy)==nil{t.Fatal("invalid wrapper accepted")}
+ }
+}

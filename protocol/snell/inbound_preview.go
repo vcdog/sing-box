@@ -48,6 +48,7 @@ type Inbound struct {
 	router adapter.ConnectionRouterEx
 	listener *listener.Listener
 	service managedService
+	shadow *shadowTransport
 
 	// Serializes lifecycle changes, admission and publication of the
 	// current authorization table. The patched library reads an atomic
@@ -68,6 +69,7 @@ type transport struct {
 	cancel context.CancelFunc
 	callback N.CloseHandlerFunc
 	done atomic.Bool
+	outerHandedOff atomic.Bool
 	// Protected by owner.mu.
 	identity credential
 	revoked bool
@@ -133,6 +135,10 @@ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLo
 		})
 	}
 	if err != nil { return nil, err }
+	if opts.ShadowTLS!=nil {
+		h.shadow,err=newShadowTransport(h,logger,*opts.ShadowTLS)
+		if err!=nil{return nil,err}
+	}
 	if err = h.UpdateUsers(opts.Users); err != nil { return nil, err }
 	h.listener = listener.New(listener.Options{
 		Context: ctx, Logger: logger, Network: []string{N.NetworkTCP},
@@ -179,6 +185,7 @@ func (h *Inbound) UpdateUsers(users []option.SnellUser) error {
 	ids := make([]credential, 0, len(snapshot.users))
 	keys := make([][]byte, 0, len(snapshot.users))
 	for _, u := range snapshot.users {
+		if h.shadow!=nil && u.UserKey==h.shadow.password { return errors.New("snell: outer and inner credential overlap") }
 		next[u.Name] = u.UserKey
 		ids = append(ids, credential{name:u.Name, key:u.UserKey})
 		keys = append(keys, []byte(u.UserKey))
@@ -220,7 +227,8 @@ func (h *Inbound) CloseUserTransports(name string) int {
 
 func (h *Inbound) NewConnectionEx(ctx context.Context, conn net.Conn, metadata adapter.InboundContext, onClose N.CloseHandlerFunc) {
 	h.mu.Lock()
-	if h.closed || len(h.users) == 0 || h.pending >= maxPendingHandshakes {
+	if h.closed || len(h.users) == 0 || h.pending >= maxPendingHandshakes ||
+		(h.shadow!=nil&&(!metadata.Source.Addr.Is4()||!metadata.Source.Addr.IsLoopback())) {
 		h.mu.Unlock()
 		N.CloseOnHandshakeFailure(conn, onClose, errRevoked)
 		return
@@ -236,6 +244,10 @@ func (h *Inbound) NewConnectionEx(ctx context.Context, conn net.Conn, metadata a
 		return
 	}
 	ctx = context.WithValue(adapter.WithContext(ctx, &metadata), sessionKey{}, s)
+	if h.shadow!=nil {
+		h.shadow.accept(ctx,s,metadata)
+		return
+	}
 	err := h.service.NewConnection(ctx, s, metadata.Source, s.finish)
 	if err != nil { s.finish(err) }
 	// On success the protocol handler/transport owns closure. UDP may
@@ -289,6 +301,11 @@ func (p *protocolHandler) NewConnectionEx(ctx context.Context, conn net.Conn, so
 }
 
 func (p *protocolHandler) NewPacketConnectionEx(ctx context.Context, conn N.PacketConn, source, destination M.Socksaddr, onClose N.CloseHandlerFunc) {
+	if (*Inbound)(p).shadow!=nil {
+		if s,ok:=ctx.Value(sessionKey{}).(*transport);ok&&s!=nil{s.finish(errRevoked)}
+		N.CloseOnHandshakeFailure(conn,onClose,errRevoked)
+		return
+	}
 	meta, s, ok := p.metadata(ctx, source, destination)
 	if !ok {
 		if s != nil { s.finish(errRevoked) }
