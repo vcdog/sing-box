@@ -58,8 +58,7 @@ func(c *shadowInnerConn) Close()error{c.transport.finish(nil);return nil}
 func(w *shadowTransport) NewConnectionEx(ctx context.Context,conn net.Conn,source,destination M.Socksaddr,onClose N.CloseHandlerFunc){
  t,ok:=ctx.Value(sessionKey{}).(*transport)
  outer,authenticated:=auth.UserFromContext[string](ctx)
- if !ok||t==nil||t.owner!=w.owner||t.done.Load()||!authenticated||outer!=outerIdentity||
-  !t.outerHandedOff.CompareAndSwap(false,true){
+ if !ok||t==nil||t.owner!=w.owner||!authenticated||outer!=outerIdentity||!w.owner.markOuterReady(t){
   N.CloseOnHandshakeFailure(conn,onClose,errRevoked);return
  }
  // Do not rearm the pre-authentication read deadline. Only release the

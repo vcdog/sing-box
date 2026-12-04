@@ -49,6 +49,7 @@ type Inbound struct {
 	listener *listener.Listener
 	service managedService
 	shadow *shadowTransport
+	outerStats shadowTLSCounters // protected by mu; lifetime of this listener
 
 	// Serializes lifecycle changes, admission and publication of the
 	// current authorization table. The patched library reads an atomic
@@ -85,6 +86,9 @@ func (t *transport) finish(err error) {
 	t.cancel()
 	_ = t.Conn.Close()
 	t.owner.mu.Lock()
+	if t.owner.shadow!=nil&&!t.outerHandedOff.Load(){
+		if t.revoked||t.owner.closed{t.owner.outerStats.canceled++}else{t.owner.outerStats.failed++}
+	}
 	delete(t.owner.sessions, t)
 	if t.pending {
 		t.pending = false
@@ -229,6 +233,7 @@ func (h *Inbound) NewConnectionEx(ctx context.Context, conn net.Conn, metadata a
 	h.mu.Lock()
 	if h.closed || len(h.users) == 0 || h.pending >= maxPendingHandshakes ||
 		(h.shadow!=nil&&(!metadata.Source.Addr.Is4()||!metadata.Source.Addr.IsLoopback())) {
+		if h.shadow!=nil{h.outerStats.rejected++}
 		h.mu.Unlock()
 		N.CloseOnHandshakeFailure(conn, onClose, errRevoked)
 		return
@@ -237,6 +242,7 @@ func (h *Inbound) NewConnectionEx(ctx context.Context, conn net.Conn, metadata a
 	s := &transport{Conn: conn, owner: h, cancel: cancel, callback: onClose, pending:true}
 	h.pending++
 	h.sessions[s] = struct{}{}
+	if h.shadow!=nil{h.outerStats.accepted++}
 	h.mu.Unlock()
 	// Bound unauthenticated handshakes (also covers the first UDP packet).
 	if err := conn.SetReadDeadline(time.Now().Add(15*time.Second)); err != nil {
