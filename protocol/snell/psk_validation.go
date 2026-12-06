@@ -46,9 +46,16 @@ func validatePSKConfig(opts option.SnellInboundOptions) error {
 		return errors.New("snell: no authorized users")
 	}
 	if p:=opts.ShadowTLS;p!=nil {
-		if opts.Listen==nil || opts.Listen.Build(netip.IPv4Unspecified()).String()!="127.0.0.1" ||
-			opts.ListenPort==0 || p.HandshakePort<1024 || p.HandshakePort==opts.ListenPort || !shadowPassword.MatchString(p.Password) {
-			return errors.New("snell: invalid restricted ShadowTLS v3 loopback transport")
+		if opts.Listen==nil || opts.ListenPort==0 || p.HandshakePort<1024 || p.HandshakePort==opts.ListenPort || !shadowPassword.MatchString(p.Password) {
+			return errors.New("snell: invalid ShadowTLS v3 listener or credentials")
+		}
+		ip:=opts.Listen.Build(netip.IPv4Unspecified())
+		if p.NetworkMode {
+			if !ip.Is4()||(!ip.IsUnspecified()&&(!ip.IsGlobalUnicast()||ip.IsLoopback())){
+				return errors.New("snell: explicit normal-network IPv4 listener required")
+			}
+		}else if ip.String()!="127.0.0.1"{
+			return errors.New("snell: local ShadowTLS fixture requires loopback")
 		}
 		for _,u:=range opts.Users { if u.PSK==p.Password { return errors.New("snell: outer and inner credential overlap") } }
 	}

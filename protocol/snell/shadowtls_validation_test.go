@@ -30,3 +30,24 @@ func TestShadowTLSPreviewValidation(t *testing.T){
   if validatePSKConfig(copy)==nil{t.Fatal("invalid wrapper accepted")}
  }
 }
+
+func TestShadowTLSManagedNetworkValidation(t *testing.T){
+ addr:=badoption.Addr(netip.MustParseAddr("0.0.0.0"))
+ opts:=option.SnellInboundOptions{
+  ListenOptions:option.ListenOptions{Listen:&addr,ListenPort:43210},
+  Version:6,RequireUsers:true,MultiUserAuthentication:"psk",
+  Users:[]option.SnellUser{{Name:"user",PSK:strings.Repeat("a",64)}},
+  ShadowTLS:&option.SnellShadowTLSPreviewOptions{Password:strings.Repeat("b",64),HandshakePort:43211,NetworkMode:true},
+ }
+ if e:=validatePSKConfig(opts);e!=nil{t.Fatal(e)}
+ for _,v:=range []string{"127.0.0.1","::","224.1.1.1","169.254.1.1","::ffff:10.1.1.1"}{
+  a:=badoption.Addr(netip.MustParseAddr(v));n:=opts;n.Listen=&a
+  if validatePSKConfig(n)==nil{t.Fatal("invalid network listener accepted",v)}
+ }
+ for _,v:=range []string{"10.1.2.3","203.0.113.5"}{
+  a:=badoption.Addr(netip.MustParseAddr(v));n:=opts;n.Listen=&a
+  if e:=validatePSKConfig(n);e!=nil{t.Fatal("explicit network listener rejected",v,e)}
+ }
+ opts.ShadowTLS.NetworkMode=false
+ if validatePSKConfig(opts)==nil{t.Fatal("network listener without explicit opt-in")}
+}

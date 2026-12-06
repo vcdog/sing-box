@@ -19,7 +19,8 @@ import (
 // One physical listener and transport registry. Outer handshakes count
 // against the same admission bound as inner handshakes. The outer username
 // is never used as an accounting identity. The only handshake target is
-// a local TLS fixture; this candidate is deliberately not a public service.
+// an operator-owned local TLS backend. Network mode changes the listener
+// and authenticated egress policy, not the fixed unauthenticated relay target.
 const outerIdentity="snell-shadowtls-preview"
 type shadowTransport struct{
  owner *Inbound
