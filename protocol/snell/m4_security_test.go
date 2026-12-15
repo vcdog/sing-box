@@ -38,12 +38,17 @@ func m4Users(n int) []option.SnellUser {
 
 func m4Listener(t *testing.T, version int, mode string, users []option.SnellUser, router adapter.Router) (*Inbound,string) {
 	t.Helper()
+	return m4ListenerWithObfs(t,version,mode,"",users,router)
+}
+
+func m4ListenerWithObfs(t *testing.T, version int, mode, obfs string, users []option.SnellUser, router adapter.Router) (*Inbound,string) {
+	t.Helper()
 	reg:=inbound.NewRegistry()
 	RegisterInbound(reg)
 	loopback:=badoption.Addr(netip.MustParseAddr("127.0.0.1"))
 	opts:=option.SnellInboundOptions{
 		ListenOptions:option.ListenOptions{Listen:&loopback},
-		Version:version, Mode:mode, MultiUserAuthentication:"psk",RequireUsers:true,Users:users,
+		Version:version, Mode:mode, Obfs:obfs, MultiUserAuthentication:"psk",RequireUsers:true,Users:users,
 	}
 	obj,err:=reg.Create(context.Background(),router,log.NewNOPFactory().Logger(),"m4",TypeSnell,&opts)
 	if err!=nil{t.Fatal(err)}

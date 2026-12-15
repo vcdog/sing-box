@@ -126,9 +126,14 @@ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLo
 	}
 	var err error
 	switch opts.Version {
-	case 5:
+	case 4, 5:
+		// The v4/v5 encrypted TCP framing is shared; this inlet has no v5 QUIC listener.
+		obfs := snellproto.ObfsModeNone
+		if opts.Obfs == "http" {
+			obfs = snellproto.ObfsModeHTTP
+		}
 		h.service, err = snellv5.NewMultiService[credential](snellv5.ServiceOptions{
-			MultiUserAuthentication: snellproto.MultiUserAuthenticationPSK, ObfsMode: snellproto.ObfsModeNone, Handler: (*protocolHandler)(h),
+			MultiUserAuthentication: snellproto.MultiUserAuthenticationPSK, ObfsMode: obfs, Handler: (*protocolHandler)(h),
 		})
 	case 6:
 		var mode snellv6.Mode

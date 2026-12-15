@@ -33,14 +33,20 @@ func validatePSKConfig(opts option.SnellInboundOptions) error {
 	if !opts.RequireUsers || opts.MultiUserAuthentication != "psk" || opts.PSK != "" {
 		return errors.New("snell: explicit independent PSK mode is required")
 	}
-	if opts.Version != 5 && opts.Version != 6 {
-		return errors.New("snell: managed inbound requires version 5 or 6")
+	if opts.Version != 4 && opts.Version != 5 && opts.Version != 6 {
+		return errors.New("snell: managed inbound requires version 4, 5 or 6")
 	}
-	if opts.Version == 5 && opts.Mode != "" && opts.Mode != "default" {
+	if opts.Version != 6 && opts.Mode != "" && opts.Mode != "default" {
 		return errors.New("snell: mode is only configurable for v6")
 	}
 	if opts.Version == 6 && opts.Mode != "" && opts.Mode != "default" && opts.Mode != "unshaped" {
 		return errors.New("snell: invalid or unsafe managed mode")
+	}
+	if opts.Obfs != "" && (opts.Obfs != "http" || opts.Version == 6 || opts.ShadowTLS != nil) {
+		return errors.New("snell: HTTP obfs requires v4 or v5 without ShadowTLS")
+	}
+	if opts.Version == 4 && opts.ShadowTLS != nil {
+		return errors.New("snell: v4 ShadowTLS is not supported")
 	}
 	if len(opts.Users) == 0 {
 		return errors.New("snell: no authorized users")

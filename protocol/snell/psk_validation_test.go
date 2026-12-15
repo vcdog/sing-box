@@ -23,7 +23,7 @@ func TestPSKConfigBounds(t *testing.T) {
 		"short":func(o *option.SnellInboundOptions){o.Users[0].PSK="short"},
 		"unsafe":func(o *option.SnellInboundOptions){o.Mode="unsafe-raw"},
 		"empty":func(o *option.SnellInboundOptions){o.Users=nil},
-		"version":func(o *option.SnellInboundOptions){o.Version=4},
+		"version":func(o *option.SnellInboundOptions){o.Version=3},
 	}{
 		t.Run(name,func(t *testing.T){
 			o:=base
@@ -32,6 +32,21 @@ func TestPSKConfigBounds(t *testing.T) {
 			if err := validatePSKConfig(o); err == nil { t.Fatal("invalid configuration accepted") }
 		})
 	}
+	for _, version := range []int{4,5} {
+		for _, obfs := range []string{"","http"} {
+			cfg := base
+			cfg.Version, cfg.Obfs = version, obfs
+			if err := validatePSKConfig(cfg); err != nil { t.Fatal(version,obfs,err) }
+			cfg.Obfs="tls"
+			if err := validatePSKConfig(cfg); err == nil { t.Fatal("TLS obfs accepted") }
+			cfg.Obfs="http"
+			cfg.ShadowTLS=&option.SnellShadowTLSPreviewOptions{}
+			if err := validatePSKConfig(cfg); err == nil { t.Fatal("combined obfs and ShadowTLS accepted") }
+		}
+	}
+	o := base
+	o.Obfs="http"
+	if err := validatePSKConfig(o); err == nil { t.Fatal("v6 HTTP obfs accepted") }
 	users := make([]option.SnellUser,maxPSKUsers)
 	for i:=range users { users[i]=option.SnellUser{Name:fmt.Sprintf("user-%d",i),PSK:fmt.Sprintf("%064x",i+1)} }
 	base.Users=users

@@ -22,6 +22,11 @@ import (
 
 func m4StartMihomo(t *testing.T,binary,server string,userPSK string,version int,mode string)string{
 	t.Helper()
+	return m4StartMihomoWithObfs(t,binary,server,userPSK,version,mode,"")
+}
+
+func m4StartMihomoWithObfs(t *testing.T,binary,server string,userPSK string,version int,mode,obfs string)string{
+	t.Helper()
 	probe,err:=net.Listen("tcp4","127.0.0.1:0")
 	if err!=nil{t.Fatal(err)}
 	port:=probe.Addr().(*net.TCPAddr).Port
@@ -32,6 +37,7 @@ func m4StartMihomo(t *testing.T,binary,server string,userPSK string,version int,
 	if _,err=fmt.Sscanf(sport,"%d",&serverPort);err!=nil{t.Fatal(err)}
 	outbound:=map[string]any{"name":"SNELL-M4","type":"snell","server":host,"port":serverPort,"psk":userPSK,"version":version,"udp":false,"reuse":false}
 	if version==6{outbound["mode"]=mode}
+	if obfs!=""{outbound["obfs-opts"]=map[string]any{"mode":obfs,"host":"fixture.example"}}
 	cfg:=map[string]any{"socks-port":port,"allow-lan":false,"bind-address":"127.0.0.1","mode":"rule","log-level":"warning","dns":map[string]any{"enable":false},"ipv6":false,"proxies":[]any{outbound},"rules":[]string{"MATCH,SNELL-M4"}}
 	data,err:=json.Marshal(cfg)
 	if err!=nil{t.Fatal(err)}

@@ -9,6 +9,7 @@ type SnellInboundOptions struct {
 	PSK string `json:"psk,omitempty"`
 	RequireUsers bool `json:"require_users"`
 	Mode string `json:"mode,omitempty"`
+	Obfs string `json:"obfs,omitempty"`
 	Users []SnellUser `json:"users"`
 	ShadowTLS *SnellShadowTLSPreviewOptions `json:"shadowtls_preview,omitempty"`
 }
