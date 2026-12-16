@@ -5,8 +5,22 @@ package snell
 import(
  "context"
  "net"
+ "net/netip"
  "testing"
 )
+
+func TestShadowTLSSourcePolicy(t *testing.T) {
+ for _,tc:=range []struct{ip string;lab,network bool}{
+  {"127.0.0.1",true,true},{"192.0.2.8",false,true},{"10.0.0.7",false,true},
+  {"0.0.0.0",false,false},{"224.1.2.3",false,false},{"::1",false,false},
+ }{
+  addr:=netip.MustParseAddr(tc.ip)
+  if (&shadowTransport{}).allowsSource(addr)!=tc.lab ||
+   (&shadowTransport{networkMode:true}).allowsSource(addr)!=tc.network {
+   t.Fatal("unexpected ShadowTLS source policy",tc.ip)
+  }
+ }
+}
 
 func TestShadowTLSRuntimeLifecycle(t *testing.T){
  h:=&Inbound{started:true,shadow:&shadowTransport{},sessions:map[*transport]struct{}{}}

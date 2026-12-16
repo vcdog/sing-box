@@ -237,7 +237,7 @@ func (h *Inbound) CloseUserTransports(name string) int {
 func (h *Inbound) NewConnectionEx(ctx context.Context, conn net.Conn, metadata adapter.InboundContext, onClose N.CloseHandlerFunc) {
 	h.mu.Lock()
 	if h.closed || len(h.users) == 0 || h.pending >= maxPendingHandshakes ||
-		(h.shadow!=nil&&(!metadata.Source.Addr.Is4()||!metadata.Source.Addr.IsLoopback())) {
+		(h.shadow!=nil&&!h.shadow.allowsSource(metadata.Source.Addr)) {
 		if h.shadow!=nil{h.outerStats.rejected++}
 		h.mu.Unlock()
 		N.CloseOnHandshakeFailure(conn, onClose, errRevoked)

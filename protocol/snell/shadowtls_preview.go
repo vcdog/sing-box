@@ -5,6 +5,7 @@ package snell
 import (
  "context"
  "net"
+ "net/netip"
  "time"
 
  "github.com/sagernet/sing-box/adapter"
@@ -24,12 +25,13 @@ import (
 const outerIdentity="snell-shadowtls-preview"
 type shadowTransport struct{
  owner *Inbound
+ networkMode bool
  password string
  service *shadowtls.Service
 }
 
 func newShadowTransport(owner *Inbound,logger log.ContextLogger,opts option.SnellShadowTLSPreviewOptions)(*shadowTransport,error){
- w:=&shadowTransport{owner:owner,password:opts.Password}
+ w:=&shadowTransport{owner:owner,password:opts.Password,networkMode:opts.NetworkMode}
  handshakeServer:=M.ParseSocksaddrHostPort("127.0.0.1",opts.HandshakePort)
  handshakeDialer:=N.Dialer(N.SystemDialer)
  if opts.HandshakeServer!="" {
@@ -43,6 +45,10 @@ func newShadowTransport(owner *Inbound,logger log.ContextLogger,opts option.Snel
   Handler:w,Logger:logger,
  })
  if e!=nil{return nil,e};w.service=service;return w,nil
+}
+
+func(w *shadowTransport) allowsSource(addr netip.Addr) bool {
+ return addr.Is4() && (addr.IsLoopback() || (w.networkMode && addr.IsGlobalUnicast()))
 }
 
 func(w *shadowTransport) accept(ctx context.Context,t *transport,meta adapter.InboundContext){
