@@ -20,10 +20,11 @@ type SnellUser struct {
 	UserKey string `json:"userkey,omitempty"`
 }
 
-// Explicit network mode may listen externally. The fixed handshake backend
-// remains operator-owned TLS on localhost; it is never chosen by the peer.
+// Explicit network mode may listen externally. The handshake backend remains
+// operator-owned and is never chosen by the peer.
 type SnellShadowTLSPreviewOptions struct {
 	Password string `json:"password"`
 	HandshakePort uint16 `json:"handshake_port"`
+	HandshakeServer string `json:"handshake_server,omitempty"`
 	NetworkMode bool `json:"network_mode,omitempty"`
 }

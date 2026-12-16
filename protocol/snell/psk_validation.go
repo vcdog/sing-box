@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/netip"
 	"regexp"
+	"strings"
 	"github.com/sagernet/sing-box/option"
 )
 
@@ -29,6 +30,26 @@ func validatePSKUsers(users []option.SnellUser) (*userSnapshot, error) {
 
 var shadowPassword = regexp.MustCompile("^[a-f0-9]{64}$")
 
+func validShadowHandshakeServer(server string) bool {
+	if len(server) > 253 || server == "" || strings.ToLower(server) != server ||
+		strings.HasSuffix(server, ".") || !strings.Contains(server, ".") {
+		return false
+	}
+	hasLetter:=false
+	for _, label := range strings.Split(server, ".") {
+		if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+		for _, char := range label {
+			if (char < 'a' || char > 'z') && (char < '0' || char > '9') && char != '-' {
+				return false
+			}
+			if char >= 'a' && char <= 'z' { hasLetter=true }
+		}
+	}
+	return hasLetter
+}
+
 func validatePSKConfig(opts option.SnellInboundOptions) error {
 	if !opts.RequireUsers || opts.MultiUserAuthentication != "psk" || opts.PSK != "" {
 		return errors.New("snell: explicit independent PSK mode is required")
@@ -52,8 +73,15 @@ func validatePSKConfig(opts option.SnellInboundOptions) error {
 		return errors.New("snell: no authorized users")
 	}
 	if p:=opts.ShadowTLS;p!=nil {
-		if opts.Listen==nil || opts.ListenPort==0 || p.HandshakePort<1024 || p.HandshakePort==opts.ListenPort || !shadowPassword.MatchString(p.Password) {
+		if opts.Listen==nil || opts.ListenPort==0 || !shadowPassword.MatchString(p.Password) {
 			return errors.New("snell: invalid ShadowTLS v3 listener or credentials")
+		}
+		if p.HandshakeServer!="" {
+			if !p.NetworkMode || p.HandshakePort != 443 || !validShadowHandshakeServer(p.HandshakeServer) {
+				return errors.New("snell: remote ShadowTLS handshake requires network mode and a lowercase DNS FQDN on port 443")
+			}
+		}else if p.HandshakePort<1024 || p.HandshakePort==opts.ListenPort {
+			return errors.New("snell: invalid local ShadowTLS handshake backend")
 		}
 		ip:=opts.Listen.Build(netip.IPv4Unspecified())
 		if p.NetworkMode {

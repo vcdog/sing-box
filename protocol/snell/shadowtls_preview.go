@@ -19,8 +19,8 @@ import (
 // One physical listener and transport registry. Outer handshakes count
 // against the same admission bound as inner handshakes. The outer username
 // is never used as an accounting identity. The only handshake target is
-// an operator-owned local TLS backend. Network mode changes the listener
-// and authenticated egress policy, not the fixed unauthenticated relay target.
+// an operator-owned TLS backend. Network mode changes the listener and
+// authenticated egress policy, not the fixed unauthenticated relay target.
 const outerIdentity="snell-shadowtls-preview"
 type shadowTransport struct{
  owner *Inbound
@@ -30,10 +30,16 @@ type shadowTransport struct{
 
 func newShadowTransport(owner *Inbound,logger log.ContextLogger,opts option.SnellShadowTLSPreviewOptions)(*shadowTransport,error){
  w:=&shadowTransport{owner:owner,password:opts.Password}
+ handshakeServer:=M.ParseSocksaddrHostPort("127.0.0.1",opts.HandshakePort)
+ handshakeDialer:=N.Dialer(N.SystemDialer)
+ if opts.HandshakeServer!="" {
+  handshakeServer=M.ParseSocksaddrHostPort(opts.HandshakeServer,443)
+  handshakeDialer=newRemoteShadowHandshakeDialer(opts.HandshakeServer)
+ }
  service,e:=shadowtls.NewService(shadowtls.ServiceConfig{
   Version:3,StrictMode:true,WildcardSNI:shadowtls.WildcardSNIOff,
   Users:[]shadowtls.User{{Name:outerIdentity,Password:opts.Password}},
-  Handshake:shadowtls.HandshakeConfig{Server:M.ParseSocksaddrHostPort("127.0.0.1",opts.HandshakePort),Dialer:N.SystemDialer},
+  Handshake:shadowtls.HandshakeConfig{Server:handshakeServer,Dialer:handshakeDialer},
   Handler:w,Logger:logger,
  })
  if e!=nil{return nil,e};w.service=service;return w,nil

@@ -51,3 +51,28 @@ func TestShadowTLSManagedNetworkValidation(t *testing.T){
  opts.ShadowTLS.NetworkMode=false
  if validatePSKConfig(opts)==nil{t.Fatal("network listener without explicit opt-in")}
 }
+
+func TestShadowTLSRemoteHandshakeValidation(t *testing.T){
+ addr:=badoption.Addr(netip.MustParseAddr("0.0.0.0"))
+ opts:=option.SnellInboundOptions{
+  ListenOptions:option.ListenOptions{Listen:&addr,ListenPort:43210},
+  Version:6,RequireUsers:true,MultiUserAuthentication:"psk",
+  Users:[]option.SnellUser{{Name:"user",PSK:strings.Repeat("a",64)}},
+  ShadowTLS:&option.SnellShadowTLSPreviewOptions{Password:strings.Repeat("b",64),HandshakePort:443,HandshakeServer:"tls.example.com",NetworkMode:true},
+ }
+ if e:=validatePSKConfig(opts);e!=nil{t.Fatal(e)}
+ for _,bad:=range []func(*option.SnellInboundOptions){
+  func(o *option.SnellInboundOptions){o.ShadowTLS.NetworkMode=false},
+  func(o *option.SnellInboundOptions){o.ShadowTLS.HandshakePort=8443},
+  func(o *option.SnellInboundOptions){o.ShadowTLS.HandshakeServer="TLS.example.com"},
+  func(o *option.SnellInboundOptions){o.ShadowTLS.HandshakeServer="127.0.0.1"},
+  func(o *option.SnellInboundOptions){o.ShadowTLS.HandshakeServer="1.2"},
+  func(o *option.SnellInboundOptions){o.ShadowTLS.HandshakeServer="localhost"},
+  func(o *option.SnellInboundOptions){o.ShadowTLS.HandshakeServer="bad_name.example"},
+  func(o *option.SnellInboundOptions){o.ShadowTLS.HandshakeServer="-bad.example"},
+  func(o *option.SnellInboundOptions){o.ShadowTLS.HandshakeServer="bad.example."},
+ }{
+  copy:=opts;shadow:=*opts.ShadowTLS;copy.ShadowTLS=&shadow;bad(&copy)
+  if validatePSKConfig(copy)==nil{t.Fatal("invalid remote handshake backend accepted",copy.ShadowTLS.HandshakeServer)}
+ }
+}
