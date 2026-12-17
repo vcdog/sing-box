@@ -69,6 +69,7 @@ type transport struct {
 	owner *Inbound
 	cancel context.CancelFunc
 	callback N.CloseHandlerFunc
+	admittedAt time.Time
 	done atomic.Bool
 	outerHandedOff atomic.Bool
 	// Protected by owner.mu.
@@ -84,10 +85,21 @@ func (t *transport) finish(err error) {
 		return
 	}
 	t.cancel()
+	var retransmitted,sampled bool
+	if t.owner.shadow!=nil{retransmitted,sampled=sampleTCPRetransmissions(t.Conn)}
 	_ = t.Conn.Close()
 	t.owner.mu.Lock()
-	if t.owner.shadow!=nil&&!t.outerHandedOff.Load(){
-		if t.revoked||t.owner.closed{t.owner.outerStats.canceled++}else{t.owner.outerStats.failed++}
+	if t.owner.shadow!=nil{
+		if sampled{
+			incrementMetric(&t.owner.outerStats.quality.tcpSampled)
+			if retransmitted{incrementMetric(&t.owner.outerStats.quality.tcpRetransmitted)}
+		}
+		maintenance:=t.revoked||t.owner.closed
+		if !t.outerHandedOff.Load(){
+			if maintenance{incrementMetric(&t.owner.outerStats.canceled)}else{t.owner.outerStats.recordOuterFailure(err)}
+		}else if t.identity.name==""&&!maintenance{
+			t.owner.outerStats.recordInnerFailure(err)
+		}
 	}
 	delete(t.owner.sessions, t)
 	if t.pending {
@@ -238,16 +250,16 @@ func (h *Inbound) NewConnectionEx(ctx context.Context, conn net.Conn, metadata a
 	h.mu.Lock()
 	if h.closed || len(h.users) == 0 || h.pending >= maxPendingHandshakes ||
 		(h.shadow!=nil&&!h.shadow.allowsSource(metadata.Source.Addr)) {
-		if h.shadow!=nil{h.outerStats.rejected++}
+		if h.shadow!=nil{incrementMetric(&h.outerStats.rejected)}
 		h.mu.Unlock()
 		N.CloseOnHandshakeFailure(conn, onClose, errRevoked)
 		return
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	s := &transport{Conn: conn, owner: h, cancel: cancel, callback: onClose, pending:true}
+	s := &transport{Conn: conn, owner: h, cancel: cancel, callback: onClose, admittedAt:time.Now(), pending:true}
 	h.pending++
 	h.sessions[s] = struct{}{}
-	if h.shadow!=nil{h.outerStats.accepted++}
+	if h.shadow!=nil{incrementMetric(&h.outerStats.accepted)}
 	h.mu.Unlock()
 	// Bound unauthenticated handshakes (also covers the first UDP packet).
 	if err := conn.SetReadDeadline(time.Now().Add(15*time.Second)); err != nil {
